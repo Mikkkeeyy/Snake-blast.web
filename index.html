@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0E1120"><meta name="mobile-web-app-capable" content="yes">
+<title>Snake Blast</title>
+<style>html,body{margin:0;height:100%;background:#0E1120;overflow:hidden;overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}canvas{display:block;width:100%;height:100%}</style>
+</head><body><canvas id="c"></canvas><script>
+'use strict';
+const N=10,C=100,DX=[0,1,0,-1],DY=[1,0,-1,0];
+const cv=document.getElementById('c'),g=cv.getContext('2d');
+const CA='#1A1F38',CB='#151A2F',FOOD='#FF5C8A',DNG='#FF4D6D',MUT='#8A90B0',HC=[45,226,196],TC=[63,123,255];
+const BLK=['#6C63FF','#8A6BFF','#5B7CFA','#7A5AF8','#4F8BFF'];
+const PK={2:{c:'#FF8A3D',g:'B',n:'БОМБА!'},3:{c:'#FFE14D',g:'L',n:'МОЛНИЯ!'},4:{c:'#D6CCFF',g:'G',n:'ПРИЗРАК'},5:{c:'#6FE3FF',g:'F',n:'ЗАМОРОЗКА'},6:{c:'#7DFF8A',g:'x2',n:'ОЧКИ x2'}};
+const SH=[[0,0,1,0,2,0],[0,0,0,1,0,2],[0,0,1,0,0,1,1,1],[0,0,1,0,2,0,0,1],[0,0,1,0,2,0,1,1],[0,0,1,0,1,1,2,1],[0,0,1,0],[0,0,0,1,0,2,1,2],[0,0,1,0,2,0,3,0]];
+const rnd=n=>Math.floor(Math.random()*n);
+function ls(k,v){try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}}
+let best=+ls('sb_best')||0,games=+ls('sb_games')||0,btnMode=ls('sb_btn')==='1',topCombo=+ls('sb_combo')||0;
+let W,H,dpr,u,cell,ox,oy,bs,tp,ui=[],time=0;
+let blocks,occ,snake,prev,food,sp,spT,pend,pendCol,dir,q,stepT,grace,waveT,pendT,spawnT,spLife,comboT,combo,bestCombo,ghost,freeze,dbl,score,level,fx,flashes,pops,shake,popup,deadT,rec,segCols=[],colLen=0;
+let state='menu',swipe=null;
+pops=new Float32Array(C);fx=[];flashes=[];pend=[];snake=[55,54,53,52];prev=snake.slice();blocks=new Uint8Array(C);occ=new Uint8Array(C);food=-1;sp=-1;q=[];dir=1;combo=0;level=1;score=0;ghost=freeze=dbl=0;comboT=0;shake=0;
+
+function resize(){dpr=window.devicePixelRatio||1;W=innerWidth;H=innerHeight;cv.width=W*dpr;cv.height=H*dpr;u=Math.min(W,520)/380;tp=Math.max(14*u,10);
+ const avail=H-(tp+112*u)-(btnMode?180*u:24*u);bs=Math.min(W-20,avail);cell=bs/N;ox=(W-bs)/2;oy=tp+112*u+(avail-bs)/2}
+addEventListener('resize',resize);resize();
+
+// ---------- логика ----------
+const free=c=>!blocks[c]&&!occ[c]&&c!==food&&c!==sp&&!pend.includes(c);
+function rf(){for(let t=0;t<60;t++){const c=rnd(C);if(free(c))return c}for(let c=0;c<C;c++)if(free(c))return c;return -1}
+function spawnFood(){food=rf()}
+const cnt=()=>{let n=0;for(let i=0;i<C;i++)if(blocks[i])n++;return n};
+function reset(){blocks=new Uint8Array(C);occ=new Uint8Array(C);snake=[55,54,53,52];prev=snake.slice();snake.forEach(c=>occ[c]++);food=-1;sp=-1;pend=[];dir=1;q=[];stepT=0;grace=.6;waveT=3;pendT=0;spawnT=8;spLife=0;comboT=0;combo=0;bestCombo=0;ghost=freeze=dbl=0;score=0;level=1;fx=[];flashes=[];pops=new Float32Array(C);shake=0;popup=null;colLen=0;spawnFood();state='play'}
+function enq(d){const r=q.length?q[q.length-1]:dir;if(d===r||(d+2)%4===r)return;if(q.length<3)q.push(d)}
+function burst(c,col,n){const x=c%N+.5,y=((c/N)|0)+.5;for(let i=0;i<n;i++){const a=Math.random()*6.28,s=2+Math.random()*3,l=.3+Math.random()*.25;fx.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,l,m:l,c:col})}if(fx.length>120)fx.splice(0,fx.length-120)}
+function die(){state='dead';deadT=.8;shake=14;rec=score>best;if(rec){best=score;ls('sb_best',best)}games++;ls('sb_games',games);if(bestCombo>topCombo){topCombo=bestCombo;ls('sb_combo',topCombo)}}
+function step(){
+ let d=dir;while(q.length){const n=q.shift();if((n+2)%4!==dir){d=n;break}}dir=d;
+ const h=snake[0],hx=h%N,hy=(h/N)|0,nx=(hx+DX[d]+N)%N,ny=(hy+DY[d]+N)%N,ni=ny*N+nx,tail=snake[snake.length-1];
+ const grow=ni===food&&snake.length<C;
+ if(blocks[ni]||(!(ghost>0)&&occ[ni]&&!(ni===tail&&!grow)))return die();
+ prev=snake.slice();if(!grow)occ[tail]--;snake.unshift(ni);occ[ni]++;if(!grow)snake.pop();else prev.push(tail);
+ let gain=0,pop=null,pc='#fff';const dead=[];const kill=c=>{if(blocks[c]){dead.push([c,blocks[c]]);blocks[c]=0}};
+ if(ni===food){food=-1;gain+=10;burst(ni,FOOD,6);spawnFood()}
+ if(ni===sp){const t=spT;sp=-1;gain+=25;pop=PK[t].n;pc=PK[t].c;burst(ni,pc,10);
+  if(t===2){for(let y=ny-2;y<=ny+2;y++)for(let x=nx-2;x<=nx+2;x++)if(x>=0&&y>=0&&x<N&&y<N)kill(y*N+x)}
+  else if(t===3){for(let i=0;i<N;i++){kill(ny*N+i);kill(i*N+nx)}}
+  else if(t===4)ghost=7;else if(t===5)freeze=6;else dbl=10}
+ let rfu=true,cfu=true;for(let i=0;i<N;i++){const a=ny*N+i,b=i*N+nx;if(!blocks[a]&&!occ[a])rfu=false;if(!blocks[b]&&!occ[b])cfu=false}
+ let lines=0,sc=0;
+ if(rfu){lines++;flashes.push({v:0,i:ny,l:.38});for(let i=0;i<N;i++){const a=ny*N+i;if(occ[a])sc++;kill(a)}}
+ if(cfu){lines++;flashes.push({v:1,i:nx,l:.38});for(let i=0;i<N;i++){if(rfu&&i===ny)continue;const b=i*N+nx;if(occ[b])sc++;kill(b)}}
+ if(lines){let shed=Math.min(sc,snake.length-3);while(shed-->0){const t=snake.pop();occ[t]--;burst(t,'#3F7BFF',4)}if(prev.length>snake.length)prev.length=snake.length;
+  combo=comboT>0?combo+1:1;comboT=6;bestCombo=Math.max(bestCombo,combo);
+  const bonus=lines==2?100:lines==3?300:lines>=4?600:0,mult=Math.min(1+.5*(combo-1),5);
+  gain+=Math.round((100*lines+bonus)*mult);shake=Math.min(16,4*lines+2*combo);
+  pop=lines>=4?'МЕГА БЛАСТ!':lines==3?'ТРОЙНАЯ ЛИНИЯ!':lines==2?'ДВОЙНАЯ ЛИНИЯ!':'ЛИНИЯ!';if(combo>1)pop+='\nКОМБО x'+combo;pc=lines>=3?'#FFE14D':'#2DE2C4'}
+ if(dead.length){gain+=10*dead.length;dead.forEach(([c,k])=>burst(c,BLK[k-1],4))}
+ if(dbl>0)gain*=2;score+=gain;
+ const nl=Math.min(1+((score/600)|0),12);if(nl>level){level=nl;if(!pop){pop='УРОВЕНЬ '+nl;pc='#fff'}}
+ if(pop)popup={t:pop+(lines?'\n+'+gain:''),c:pc,l:1.1}}
+function plan(){const h=snake[0],hx=h%N,hy=(h/N)|0;
+ for(let t=0;t<40;t++){const s=SH[rnd(SH.length)],px=rnd(N),py=rnd(N),cs=[];let ok=1;
+  for(let k=0;k<s.length;k+=2){const x=px+s[k],y=py+s[k+1];if(x>=N||y>=N){ok=0;break}const c=y*N+x;let dx=Math.abs(x-hx),dy=Math.abs(y-hy);if(dx>5)dx=N-dx;if(dy>5)dy=N-dy;if(!free(c)||dx+dy<3){ok=0;break}cs.push(c)}
+  if(!ok)continue;
+  if(cs.some(c=>{const r=(c/N)|0,k=c%N;let rc=0,cc=0;for(let i=0;i<N;i++){if(blocks[r*N+i]||occ[r*N+i])rc++;if(blocks[i*N+k]||occ[i*N+k])cc++}cs.forEach(e=>{if(((e/N)|0)===r)rc++;if(e%N===k)cc++});return rc>=N||cc>=N}))continue;
+  pend=cs;pendCol=1+rnd(5);return true}return false}
+function commit(){pend.forEach(c=>{if(!blocks[c]&&!occ[c]&&c!==food&&c!==sp){blocks[c]=pendCol;pops[c]=.22}});pend=[]}
+const interval=()=>(.26-.16*((level-1)/11))*(freeze>0?1.7:1);
+function timers(dt){
+ if(comboT>0){comboT-=dt;if(comboT<=0)combo=0}
+ ghost-=dt;freeze-=dt;dbl-=dt;
+ if(pend.length){pendT-=dt;if(pendT<=0){commit();waveT=11-5.5*((level-1)/11)}}
+ else{waveT-=dt;if(waveT<=0){if(cnt()<Math.min(16+2*level,38)&&plan())pendT=1.3;else waveT=1.5}}
+ if(sp>=0){spLife-=dt;if(spLife<=0)sp=-1}
+ else{spawnT-=dt;if(spawnT<=0){const lo=cnt()>0?2:4,c=rf();if(c>=0){sp=c;spT=lo+rnd(7-lo);spLife=9}spawnT=9+Math.random()*7}}}
+function update(dt){
+ if(state==='play'){if(grace>0)grace-=dt;else{stepT+=dt;let iv=interval(),n=0;while(stepT>=iv&&n++<3&&state==='play'){stepT-=iv;step();iv=interval()}timers(dt)}}
+ else if(state==='dead'){deadT-=dt;if(deadT<=0)state='over'}
+ if(state==='paused')return;
+ time+=dt;for(let c=0;c<C;c++)if(pops[c]>0)pops[c]=Math.max(0,pops[c]-dt);
+ for(let i=fx.length-1;i>=0;i--){const p=fx[i];p.l-=dt;if(p.l<=0){fx.splice(i,1);continue}p.x+=p.vx*dt;p.y+=p.vy*dt}
+ for(let i=flashes.length-1;i>=0;i--){flashes[i].l-=dt;if(flashes[i].l<=0)flashes.splice(i,1)}
+ if(shake>0)shake=Math.max(0,shake-dt*30);if(popup){popup.l-=dt;if(popup.l<=0)popup=null}}
+
+// ---------- рисование ----------
+function rr(x,y,w,h,r){g.beginPath();g.moveTo(x+r,y);g.arcTo(x+w,y,x+w,y+h,r);g.arcTo(x+w,y+h,x,y+h,r);g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath()}
+function frr(x,y,w,h,r,c){g.fillStyle=c;rr(x,y,w,h,r);g.fill()}
+function T(s,x,y,sz,col,al){g.font='700 '+sz+'px system-ui,-apple-system,Roboto,sans-serif';g.fillStyle=col;g.textAlign=al||'center';g.textBaseline='middle';g.fillText(s,x,y)}
+const sx=x=>ox+x*cell,sy=y=>oy+(N-1-y)*cell;
+function sq(cx,cy,s,col,r){frr(sx(cx)+cell/2-cell*s/2,sy(cy)+cell/2-cell*s/2,cell*s,cell*s,cell*s*(r||.16),col)}
+const ease=k=>{const k1=k-1;return 1+2.70158*k1*k1*k1+1.70158*k1*k1};
+function btn(x,y,w,h,t,col,fn,tc,fs){ui.push({x,y,w,h,fn});frr(x,y,w,h,12*u,col);T(t,x+w/2,y+h/2,(fs||18)*u,tc||'#fff')}
+function setCols(){colLen=snake.length;segCols=snake.map((_,i)=>{const k=colLen>1?i/(colLen-1):0;return'rgb('+HC.map((a,j)=>Math.round(a+(TC[j]-a)*k)).join(',')+')'})}
+function draw(){
+ ui=[];g.setTransform(dpr,0,0,dpr,0,0);g.fillStyle='#0E1120';g.fillRect(0,0,W,H);
+ g.save();if(shake>0)g.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
+ // HUD
+ T('ОЧКИ',16*u,tp+8*u,11*u,MUT,'left');T(String(score),16*u,tp+34*u,38*u,'#fff','left');
+ const pbx=W-16*u-42*u;T('РЕКОРД',pbx-12*u,tp+8*u,11*u,MUT,'right');T(String(Math.max(best,score)),pbx-12*u,tp+30*u,22*u,MUT,'right');
+ if(state==='play')btn(pbx,tp,42*u,42*u,'II','rgba(255,255,255,.12)',pause,'#fff',18);
+ let st='Ур. '+level;if(ghost>0)st+='   ПРИЗРАК '+Math.ceil(ghost)+'с';if(freeze>0)st+='   ЗАМОРОЗКА '+Math.ceil(freeze)+'с';if(dbl>0)st+='   x2 '+Math.ceil(dbl)+'с';
+ T(st,W/2,tp+76*u,13*u,MUT);
+ if(comboT>0){const bw=W*.6;g.fillStyle='rgba(255,255,255,.1)';g.fillRect((W-bw)/2,tp+94*u,bw,5*u);g.fillStyle='#2DE2C4';g.fillRect((W-bw)/2,tp+94*u,bw*Math.min(1,comboT/6),5*u)}
+ // поле
+ for(let c=0;c<C;c++){const x=c%N,y=(c/N)|0;frr(sx(x)+1.5,sy(y)+1.5,cell-3,cell-3,cell*.14,((x+y)&1)?CB:CA)}
+ for(let c=0;c<C;c++)if(blocks[c]){const s=pops[c]>0?ease(1-pops[c]/.22):1;sq(c%N,(c/N)|0,.92*s,BLK[blocks[c]-1])}
+ if(pend.length){g.globalAlpha=.3+.25*Math.sin(time*12);pend.forEach(c=>sq(c%N,(c/N)|0,.92,BLK[pendCol-1]));g.globalAlpha=1}
+ if(food>=0){const cx=sx(food%N)+cell/2,cy=sy((food/N)|0)+cell/2,s=cell*(.58+.07*Math.sin(time*7));g.save();g.translate(cx,cy);g.rotate(Math.PI/4);frr(-s/2,-s/2,s,s,s*.18,FOOD);g.restore()}
+ if(sp>=0){const p=PK[spT],x=sp%N,y=(sp/N)|0;sq(x,y,.78+.06*Math.sin(time*9),p.c,.22);T(p.g,sx(x)+cell/2,sy(y)+cell/2,cell*.42,'#0E1120')}
+ // змейка с плавной интерполяцией
+ if(snake.length!==colLen)setCols();
+ const t=state==='play'?Math.max(0,Math.min(1,stepT/interval())):1,dd=state==='play'||state==='paused'||state==='menu'?0:1;
+ const pos=snake.map((c,i)=>{let x=c%N,y=(c/N)|0;const a=prev[i];if(a!==undefined&&a!==c&&t<1){const ax=a%N,ay=(a/N)|0;if(Math.abs(ax-x)<=1&&Math.abs(ay-y)<=1){x=ax+(x-ax)*t;y=ay+(y-ay)*t}}return[x,y]});
+ for(let i=snake.length-1;i>=0;i--)sq(pos[i][0],pos[i][1],i?.88:.96,dd?DNG:segCols[i],.3);
+ {const[hx,hy]=pos[0],fxv=DX[dir],fyv=-DY[dir],cx=sx(hx)+cell/2,cy=sy(hy)+cell/2;g.fillStyle='#0E1120';
+  for(const s of[1,-1]){g.beginPath();g.arc(cx+(fxv*.16+(-fyv)*.2*s)*cell,cy+(fyv*.16+fxv*.2*s)*cell,cell*.085,0,6.3);g.fill()}}
+ // эффекты
+ flashes.forEach(f=>{g.globalAlpha=.85*f.l/.38;g.fillStyle='#fff';if(f.v===0)g.fillRect(ox,sy(f.i)+cell*.02,bs,cell*.96);else g.fillRect(sx(f.i)+cell*.02,oy,cell*.96,bs);g.globalAlpha=1});
+ fx.forEach(p=>{const s=cell*.26*(p.l/p.m);g.fillStyle=p.c;g.fillRect(sx(p.x)-s/2,oy+(N-p.y)*cell-s/2,s,s)});
+ if(popup){const k=1-popup.l/1.1,a=k<.7?1:1-(k-.7)/.3,ls=popup.t.split('\n');g.globalAlpha=Math.max(0,a);ls.forEach((s,i)=>T(s,W/2,oy-26*u-(ls.length-1-i)*26*u-k*24*u,(i===0?24:18)*u,popup.c));g.globalAlpha=1}
+ g.restore();
+ if(btnMode&&state==='play'){const b=48*u,cx=W/2,cy=oy+bs+(H-oy-bs)/2,dp=(x,y,s,d)=>{ui.push({x,y,w:b,h:b,fn:()=>enq(d)});frr(x,y,b,b,12*u,'rgba(255,255,255,.12)');T(s,x+b/2,y+b/2,22*u,'#fff')};
+  dp(cx-b/2,cy-b*1.1,'▲',0);dp(cx-b/2,cy+b*.1,'▼',2);dp(cx-b*1.6,cy-b/2,'◄',3);dp(cx+b*.6,cy-b/2,'►',1)}
+ if(state==='menu'||state==='paused'||state==='over')overlay();
+}
+function overlay(){
+ g.fillStyle='rgba(8,10,22,.9)';g.fillRect(0,0,W,H);const cx=W/2,bw=Math.min(W*.8,300*u),bh=50*u;let y=H*.2;
+ const title=state==='menu'?'SNAKE BLAST':state==='paused'?'ПАУЗА':rec?'НОВЫЙ РЕКОРД!':'ИГРА ОКОНЧЕНА';T(title,cx,y,(state==='menu'?36:30)*u,'#fff');y+=46*u;
+ let L;if(state==='menu')L=['Свайпай и собирай кристаллы.','Замыкай линии из тела змейки и блоков:','линия взрывается, а змейка укорачивается.','','B бомба  L молния  G призрак','F заморозка  x2 двойные очки','','Рекорд: '+best];
+ else if(state==='paused')L=['Очки: '+score,'Рекорд: '+Math.max(best,score)];
+ else L=['Очки: '+score,'Рекорд: '+best,'Игр: '+games+'   Лучшее комбо: x'+topCombo];
+ L.forEach(s=>{T(s,cx,y,15*u,MUT);y+=24*u});y+=14*u;
+ const run=()=>{reset()};
+ btn(cx-bw/2,y,bw,bh*1.15,state==='paused'?'ПРОДОЛЖИТЬ':state==='menu'?'ИГРАТЬ':'ИГРАТЬ СНОВА','#2DE2C4',state==='paused'?resume:run,'#0E1120',20);y+=bh*1.15+12*u;
+ if(state==='paused'){btn(cx-bw/2,y,bw,bh,'ЗАНОВО','#2A3050',run,'#fff',17);y+=bh+12*u}
+ btn(cx-bw/2,y,bw,bh*.9,btnMode?'Управление: кнопки':'Управление: свайпы','#2A3050',()=>{btnMode=!btnMode;ls('sb_btn',btnMode?'1':'0');resize()},'#fff',15)}
+function pause(){if(state==='play')state='paused'}
+function resume(){if(state==='paused'){state='play';grace=.7;q=[]}}
+
+// ---------- ввод ----------
+function pt(e){return[e.clientX,e.clientY]}
+cv.addEventListener('pointerdown',e=>{e.preventDefault();const[x,y]=pt(e);
+ for(const b of ui)if(x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h){swipe=null;b.fn();return}
+ if(state==='play'&&!btnMode)swipe=[x,y]});
+cv.addEventListener('pointermove',e=>{if(!swipe)return;const[x,y]=pt(e),dx=x-swipe[0],dy=y-swipe[1],thr=Math.max(28,W*.06);
+ if(dx*dx+dy*dy>thr*thr){if(Math.abs(dx)>Math.abs(dy))enq(dx>0?1:3);else enq(dy>0?2:0);swipe=[x,y]}});
+addEventListener('pointerup',()=>swipe=null);addEventListener('pointercancel',()=>swipe=null);
+addEventListener('keydown',e=>{const m={ArrowUp:0,KeyW:0,ArrowRight:1,KeyD:1,ArrowDown:2,KeyS:2,ArrowLeft:3,KeyA:3}[e.code];
+ if(m!==undefined&&state==='play'){enq(m);e.preventDefault()}
+ if(e.code==='Escape'||e.code==='Space'){state==='play'?pause():resume()}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});addEventListener('blur',pause);
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+
+let last=performance.now();
+function loop(now){const dt=Math.min((now-last)/1000,.05);last=now;update(dt);draw();requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+</script></body></html>
